@@ -1,0 +1,242 @@
+CORE ARCHITECTURE (MENTAL MODEL)
+User
+  ↓
+UsersOrganizations (Membership with role)
+  ↓
+Organization
+  ↓
+Project
+  ↓
+Task
+  ↓
+Comment
+
+👉 Everything MUST pass through UsersOrganizations
+→ This is your authorization gate
+
+🔐 1. USER ARCHITECTURE
+Relationship
+One user → many organizations
+One user → many projects (as creator)
+One user → many tasks (creator / assignee)
+Responsibilities
+
+User can:
+
+Register / Login
+Join organization
+Accept invite
+Create content (based on role)
+Important Rule
+
+❗ User alone has NO permissions
+→ Permissions come from membership.role
+
+🏢 2. ORGANIZATION ARCHITECTURE
+Relationship
+One organization → many users (via UsersOrganizations)
+One organization → many projects
+One organization → many invites
+Lifecycle
+Created by user → becomes admin
+Other users join via:
+Invite
+Direct join (if allowed)
+Control Layer
+All access = filtered by:
+organization_id + user_id (via membership)
+🔗 3. MEMBERSHIP (CRITICAL LAYER)
+Table: UsersOrganizations
+
+This decides:
+
+❓ Is user part of org?
+🎭 What role?
+Roles
+admin → full control
+member → create/update
+viewer → read-only
+Usage Pattern (VERY IMPORTANT)
+
+Every request must validate:
+
+SELECT role 
+FROM users_organizations
+WHERE user_id = ? AND organization_id = ?
+
+👉 This check powers ALL authorization
+
+🛡️ 4. AUTHORIZATION ARCHITECTURE
+Step-by-step flow for ANY protected API
+1. Extract user from JWT
+2. Get organization_id (from route/body)
+3. Fetch membership
+4. Check role
+5. Allow / Deny
+Dependency Pattern (FastAPI)
+def require_role(required_roles: list[str]):
+    def checker(
+        org_id: str,
+        current_user = Depends(get_current_user),
+        db: Session = Depends(get_db)
+    ):
+        membership = db.query(UsersOrganizations).filter_by(
+            user_id=current_user.id,
+            organization_id=org_id
+        ).first()
+
+        if not membership or membership.role not in required_roles:
+            raise HTTPException(403, "Forbidden")
+
+        return current_user
+    return checker
+📁 5. PROJECT ARCHITECTURE
+Relationship
+One org → many projects
+One project → many tasks
+Rules
+Must belong to organization
+Only org members can access
+Permissions
+Role	Action
+admin	full CRUD
+member	create/update
+viewer	read only
+✅ 6. TASK ARCHITECTURE
+Relationship
+One project → many tasks
+Task → assigned to user
+Rules
+Task belongs to project → project belongs to org
+👉 So validation chain:
+task → project → organization → membership
+Permissions
+Creator → full control
+Assignee → update status
+Admin → everything
+💬 7. COMMENT ARCHITECTURE
+Relationship
+Task → many comments
+User → many comments
+Rules
+Only org members can comment
+Permissions
+Creator → delete own comment
+Admin → delete any
+✉️ 8. INVITATION ARCHITECTURE
+Flow
+Admin creates invite
+    ↓
+Token generated
+    ↓
+User accepts invite
+    ↓
+Entry created in UsersOrganizations
+Key Logic
+Token must be:
+valid
+not expired
+not already used
+📜 9. AUDIT LOG ARCHITECTURE
+Purpose
+
+Track system activity
+
+When to log?
+Create / Update / Delete actions
+Example
+log = AuditLogs(
+    user_id=user.id,
+    action="Created Task",
+    entity_type="task",
+    entity_id=task.id
+)
+🔄 10. COMPLETE REQUEST FLOW (IMPORTANT)
+Example: Create Task
+POST /tasks/
+Backend Flow
+1. JWT → get user
+2. Get project_id
+3. Fetch project → get organization_id
+4. Check membership
+5. Check role (admin/member)
+6. Create task
+7. Store audit log
+8. Return response
+⚠️ CRITICAL BACKEND RULES
+1. NEVER trust frontend
+
+Always validate:
+
+org_id
+project_id
+ownership
+2. Always scope queries
+
+❌ WRONG
+
+db.query(Project).filter(Project.id == id)
+
+✅ CORRECT
+
+db.query(Project).filter(
+    Project.id == id,
+    Project.organization_id == org_id
+)
+3. Role is NOT global
+
+❌ WRONG
+
+user.role = admin
+
+✅ CORRECT
+
+role is per organization (UsersOrganizations)
+4. Cascade awareness
+
+You already did this correctly:
+
+Org → Projects → Tasks → Comments
+
+👍 Good use of:
+
+cascade='all, delete'
+🧠 FINAL SIMPLIFIED LOGIC
+
+Whenever you build ANY API, ask:
+
+1. Who is the user?
+2. Which organization?
+3. Is user part of org?
+4. What is their role?
+5. Is action allowed?
+🚀 YOUR DESIGN STATUS (HONEST REVIEW)
+
+✅ Your schema is production-level correct
+✅ Relationships are clean
+✅ Multi-tenancy handled properly
+✅ RBAC structure is correct
+
+👉 You are NOT stuck on DB design anymore
+👉 Now focus on:
+
+dependencies
+service layer
+validation flow
+👉 NEXT STEP (RECOMMENDED)
+
+If you want to move forward efficiently, ask me:
+
+Option 1:
+
+👉 “Give me service layer structure for this”
+
+Option 2:
+
+👉 “Write require_role + org validation properly”
+
+Option 3:
+
+👉 “Show real API implementation for 1 module (project/task)”
+
+I’ll take you from architecture → real production code.
